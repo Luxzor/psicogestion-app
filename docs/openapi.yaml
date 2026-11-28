@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: PsicoGestión API
   version: 0.1.0
-  description: 'Contrato REST de PsicoGestión: administración de cuentas (Iteración 1); registro, listado y baja lógica de pacientes (Iteración 2, EDT 4.3.1 a 4.3.3) y registro de terapeutas (EDT 4.3.4).'
+  description: 'Contrato REST de PsicoGestión: administración de cuentas (Iteración 1); registro, listado y baja lógica de pacientes y terapeutas (Iteración 2, EDT 4.3.1 a 4.3.5); y gestión de salas y citas (Iteración 3, EDT 5.3.x).'
 servers:
   - url: https://localhost:8443/api/v1
 security:
@@ -127,6 +127,22 @@ paths:
         '202': { $ref: '#/components/responses/RecoveryAccepted' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '429': { $ref: '#/components/responses/RateLimitError' }
+  /auth/restablecimiento/verificar:
+    get:
+      summary: Verifica si un enlace de recuperación sigue vigente
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Resultado de la verificación del enlace.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryTokenStatus' }
+        '400': { $ref: '#/components/responses/ValidationError' }
   /auth/restablecimiento:
     post:
       summary: Actualiza la contraseña, consume el enlace y revoca sesiones
@@ -213,6 +229,39 @@ paths:
               schema: { $ref: '#/components/schemas/AvailabilityResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/InvalidSessionError' }
+  /pacientes/{id}:
+    get:
+      summary: Obtiene el perfil completo de un paciente, activo o dado de baja (RF 3.2.2, RF 3.2.3)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Perfil del paciente.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PatientProfileResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    patch:
+      summary: Edita parcialmente el perfil de un paciente activo (RF 3.2.4 a RF 3.2.6, ADR-10)
+      description: >
+        Requiere sesión activa. Solo un paciente activo puede editarse. El cuerpo lleva solo los
+        campos modificados y la `version` leída del perfil; un único UPDATE queda condicionado por
+        `id`, `version` y `activo` (ADR-10). Sin ningún campo editable responde 400 SIN_CAMBIOS.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PatientUpdateRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/PatientUpdated' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/PatientStateConflict' }
   /pacientes/{id}/baja:
     post:
       summary: Da de baja de forma lógica a un paciente activo (RF 3.3.1 a RF 3.3.3, EDT 4.3.3)
@@ -262,6 +311,38 @@ paths:
         '404': { $ref: '#/components/responses/NotFoundError' }
         '409': { $ref: '#/components/responses/PatientConflict' }
   /terapeutas:
+    get:
+      summary: Lista paginada de terapeutas activos, dados de baja o todos (RF 2.2.1)
+      description: >
+        Requiere sesión activa. Por omisión lista los activos. Acepta búsqueda por nombre sin
+        acentos, prefijo de cédula, de teléfono o de correo. Un parámetro desconocido se rechaza
+        con 400.
+      parameters:
+        - { name: pagina, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - {
+            name: tamano,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 25 },
+          }
+        - name: q
+          in: query
+          description: Nombre sin acentos, prefijo de cédula, de teléfono o de correo.
+          schema: { type: string, maxLength: 100 }
+        - name: orden
+          in: query
+          schema:
+            { type: string, enum: [nombre_completo, -fecha_registro], default: nombre_completo }
+        - name: estado
+          in: query
+          schema: { type: string, enum: [activos, inactivos, todos], default: activos }
+      responses:
+        '200':
+          description: Página de terapeutas con el total de coincidencias.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TherapistListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
     post:
       summary: Registra un terapeuta activo (RF 2.1.1 a RF 2.1.15)
       description: >
@@ -299,6 +380,100 @@ paths:
               schema: { $ref: '#/components/schemas/TherapistAvailabilityResponse' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/InvalidSessionError' }
+  /terapeutas/{id}:
+    get:
+      summary: Obtiene el perfil completo de un terapeuta, activo o dado de baja (RF 2.2.2)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Perfil del terapeuta.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TherapistProfileResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    patch:
+      summary: Edita parcialmente el perfil de un terapeuta activo (RF 2.2.3 a RF 2.2.5, ADR-10)
+      description: >
+        Requiere sesión activa. Solo un terapeuta activo puede editarse. El cuerpo lleva solo los
+        campos modificados y la `version` leída del perfil; un único UPDATE queda condicionado por
+        `id`, `version` y `activo` (ADR-10). Sin ningún campo editable responde 400 SIN_CAMBIOS.
+        No lleva Idempotency-Key: la versión ya evita que un reintento aplique el cambio dos veces.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TherapistUpdateRequest' }
+      responses:
+        '200':
+          description: Terapeuta actualizado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TherapistResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/TherapistStateConflict' }
+  /terapeutas/{id}/elegibilidad-cita:
+    get:
+      summary: Verifica si el terapeuta puede asignarse a una cita nueva (RF 2.3.5, CA-2.3-03)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: El terapeuta está activo y puede asignarse.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TherapistEligibilityResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/TherapistStateConflict' }
+  /terapeutas/{id}/baja:
+    post:
+      summary: Da de baja de forma lógica a un terapeuta activo (RF 2.3.1 a RF 2.3.3)
+      description: >
+        Requiere sesión activa. No recibe cuerpo (o un objeto vacío). Con Idempotency-Key, un
+        reintento devuelve la respuesta original en lugar de un 409 por un terapeuta que ya quedó
+        dado de baja (ADR-13).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Terapeuta dado de baja.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TherapistResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/TherapistStateConflict' }
+        '422': { $ref: '#/components/responses/IdempotencyMismatch' }
+  /terapeutas/{id}/reactivar:
+    post:
+      summary: Reactiva un terapeuta dado de baja, conservando sus datos (RF 2.3.4)
+      description: >
+        Requiere sesión activa. Sin cuerpo (o con un objeto vacío); a diferencia de pacientes, no
+        acepta datos nuevos en esta operación. Acepta Idempotency-Key (ADR-13).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Terapeuta reactivado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TherapistResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/TherapistStateConflict' }
+        '422': { $ref: '#/components/responses/IdempotencyMismatch' }
   /terapeutas/{id}/foto:
     put:
       summary: Carga o actualiza la fotografía de perfil del terapeuta (RF 2.1.11 a RF 2.1.13)
@@ -364,6 +539,341 @@ paths:
           description: Fotografía eliminada con éxito.
         '401': { $ref: '#/components/responses/InvalidSessionError' }
         '404': { $ref: '#/components/responses/NotFoundError' }
+  /salas:
+    get:
+      summary: Lista las salas según su estado (RNF 4.2.1)
+      description: Requiere sesión activa. Por omisión lista las activas.
+      parameters:
+        - name: estado
+          in: query
+          schema: { type: string, enum: [activas, inactivas, todas], default: activas }
+      responses:
+        '200':
+          description: Listado de salas.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+    post:
+      summary: Registra una sala (RF 4.1.1 a RF 4.1.4)
+      description: >
+        Requiere sesión activa. El nombre se recorta y colapsa internamente, de 1 a 10 caracteres,
+        y es único sin distinguir mayúsculas. Con Idempotency-Key, un reintento con los mismos
+        datos devuelve la respuesta original sin crear otro registro (ADR-13).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SalaRequest' }
+      responses:
+        '201':
+          description: Sala registrada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '409': { $ref: '#/components/responses/SalaConflict' }
+        '422': { $ref: '#/components/responses/IdempotencyMismatch' }
+  /salas/disponibilidad:
+    get:
+      summary: Consulta la disponibilidad de las salas activas por día (RF 4.3.2, RF 4.3.3, RF 5.1.3)
+      description: >
+        Requiere sesión activa. Divide el horario operativo del día en bloques de 30 minutos y, por
+        sala, marca cada bloque como libre, reservado (con folio) o no disponible, según el
+        terapeuta o el paciente indicados.
+      parameters:
+        - name: fecha
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - { name: id_terapeuta, in: query, schema: { type: string, format: uuid } }
+        - { name: id_paciente, in: query, schema: { type: string, format: uuid } }
+        - { name: duracion, in: query, schema: { type: integer, minimum: 1, maximum: 4 } }
+      responses:
+        '200':
+          description: Disponibilidad de salas del día.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaDisponibilidadResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+  /salas/validaciones:
+    post:
+      summary: Verifica de forma anticipada si un nombre de sala ya está registrado (RF 4.1.4, RNF 4.1.2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SalaAvailabilityRequest' }
+      responses:
+        '200':
+          description: Resultado de la verificación.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaAvailabilityResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+  /salas/{id}:
+    get:
+      summary: Obtiene el detalle de una sala (RF 4.3.1)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Detalle de la sala.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    patch:
+      summary: Cambia el nombre de una sala (control optimista con version)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SalaUpdateRequest' }
+      responses:
+        '200':
+          description: Sala actualizada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/SalaConflict' }
+  /salas/{id}/citas-pendientes:
+    get:
+      summary: Cuenta las citas pendientes de una sala, para verificar antes de darla de baja (RF 4.2.1 a RF 4.2.5)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Total de citas pendientes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total]
+                properties:
+                  total: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+  /salas/{id}/baja:
+    post:
+      summary: Da de baja de forma lógica a una sala activa sin citas pendientes (RF 4.2.1 a RF 4.2.5)
+      description: >
+        Requiere sesión activa. No recibe cuerpo (o un objeto vacío). Con Idempotency-Key, un
+        reintento devuelve la respuesta original (ADR-13).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Sala dada de baja.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/SalaStateConflict' }
+        '422': { $ref: '#/components/responses/IdempotencyMismatch' }
+  /salas/{id}/reactivar:
+    post:
+      summary: Reactiva una sala dada de baja (alias de /salas/{id}/recuperar)
+      description: >
+        Requiere sesión activa. Sin cuerpo (o un objeto vacío). `/salas/{id}/recuperar` es un alias
+        real de esta misma operación (mismo controlador en el código). Acepta Idempotency-Key.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Sala reactivada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/SalaStateConflict' }
+        '422': { $ref: '#/components/responses/IdempotencyMismatch' }
+  /salas/{id}/recuperar:
+    post:
+      summary: Alias de /salas/{id}/reactivar (mismo controlador en el código)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Sala reactivada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SalaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/SalaStateConflict' }
+        '422': { $ref: '#/components/responses/IdempotencyMismatch' }
+  /citas:
+    post:
+      summary: Agenda una cita pendiente (RF 5.1.1 a RF 5.1.15, RF 2.3.5)
+      description: >
+        Requiere sesión activa. El cuerpo es estricto: no acepta `estado` ni `folio`; la cita nace
+        Pendiente y la base de datos asigna el folio (ADR-17). Con Idempotency-Key, un reintento
+        con los mismos datos devuelve la respuesta original sin crear otro registro (ADR-13).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CitaRequest' }
+      responses:
+        '201':
+          description: Cita registrada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CitaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/CitaConflict' }
+        '422': { $ref: '#/components/responses/IdempotencyMismatch' }
+    get:
+      summary: Lista paginada de citas (RF 5.2.1 a RF 5.2.3, RNF 5.1.4)
+      description: >
+        Requiere sesión activa. Filtra por estado, sala, terapeuta, periodo (`desde`/`hasta`) y
+        folio exacto (CA-5.2-01). `folio` se normaliza a mayúsculas y sin espacios laterales.
+      parameters:
+        - { name: estado, in: query, schema: { type: string, enum: [Pendiente, Cancelada, Vencida] } }
+        - { name: id_sala, in: query, schema: { type: string, format: uuid } }
+        - { name: id_terapeuta, in: query, schema: { type: string, format: uuid } }
+        - { name: desde, in: query, schema: { type: string, format: date } }
+        - { name: hasta, in: query, schema: { type: string, format: date } }
+        - name: folio
+          in: query
+          description: Folio exacto de la cita (CA-5.2-01, H3-03).
+          schema: { type: string, maxLength: 10 }
+        - { name: pagina, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - {
+            name: tamano,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 100, default: 25 },
+          }
+      responses:
+        '200':
+          description: Página de citas con el total de coincidencias.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CitaListResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+  /citas/dashboard/resumen:
+    get:
+      summary: Resumen de KPIs y citas de hoy para la pantalla de inicio (RF 7.1.1, RF 7.2.1 a RF 7.2.5)
+      responses:
+        '200':
+          description: Resumen del panel de inicio.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CitaDashboardResponse' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+  /citas/agenda:
+    get:
+      summary: Lista las citas de la agenda por rango de fechas y filtros (RF 6.1.1, RF 6.1.2, RF 6.2.1 a RF 6.2.3)
+      parameters:
+        - { name: desde, in: query, required: true, schema: { type: string, format: date } }
+        - { name: hasta, in: query, required: true, schema: { type: string, format: date } }
+        - { name: id_sala, in: query, schema: { type: string, format: uuid } }
+        - { name: id_terapeuta, in: query, schema: { type: string, format: uuid } }
+        - {
+            name: canceladas,
+            in: query,
+            description: Incluir también las citas canceladas del rango.,
+            schema: { type: string, enum: ['true', 'false', '1', '0'] },
+          }
+      responses:
+        '200':
+          description: Citas del rango solicitado.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [citas]
+                properties:
+                  citas: { type: array, items: { $ref: '#/components/schemas/CitaListItem' } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+  /citas/{id}:
+    get:
+      summary: Obtiene el detalle de una cita (RF 5.2)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Detalle de la cita.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CitaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    patch:
+      summary: Modifica una cita pendiente con control de versión (RF 5.3.1 a RF 5.3.6)
+      description: >
+        Requiere sesión activa. Solo una cita Pendiente puede modificarse; el estatus no se cambia
+        aquí (para cancelar, usa `/citas/{id}/cancelar`). Sin cambios reales responde 400
+        SIN_CAMBIOS.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CitaUpdateRequest' }
+      responses:
+        '200':
+          description: Cita modificada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CitaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/CitaConflict' }
+  /citas/{id}/cancelar:
+    post:
+      summary: Cancela una cita pendiente con control de versión (RF 5.4.1 a RF 5.4.4, RNF 5.1.3)
+      description: >-
+        Requiere sesión activa. No lleva Idempotency-Key: el control de versión evita una doble
+        cancelación.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CitaCancelRequest' }
+      responses:
+        '200':
+          description: Cita cancelada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CitaResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/InvalidSessionError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/CitaConflict' }
 components:
   parameters:
     IdempotencyKey:
@@ -403,7 +913,7 @@ components:
         ]
       properties:
         nombre_completo: { type: string, minLength: 1, maxLength: 50 }
-        telefono: { type: string, pattern: '^\\d{10}$' }
+        telefono: { type: string, pattern: '^\d{10}$' }
         correo_institucional: { type: string, format: email }
         contrasena: { $ref: '#/components/schemas/Password' }
         confirmar_contrasena: { $ref: '#/components/schemas/Password' }
@@ -413,7 +923,7 @@ components:
       required: [correo_institucional, codigo]
       properties:
         correo_institucional: { type: string, format: email }
-        codigo: { type: string, pattern: '^\\d{6}$' }
+        codigo: { type: string, pattern: '^\d{6}$' }
     EmailRequest:
       type: object
       required: [correo_institucional]
@@ -490,6 +1000,11 @@ components:
       properties:
         codigo: { type: string }
         mensaje: { type: string }
+    RecoveryTokenStatus:
+      type: object
+      required: [valid]
+      properties:
+        valid: { type: boolean }
     PatientRequest:
       type: object
       required: [nombre_completo, curp, sexo, fecha_nacimiento, telefono]
@@ -544,8 +1059,33 @@ components:
       type: object
       required: [codigo, paciente]
       properties:
-        codigo: { type: string, enum: [PACIENTE_REGISTRADO, PACIENTE_REACTIVADO, BAJA_REGISTRADA] }
+        codigo:
+          {
+            type: string,
+            enum: [PACIENTE_REGISTRADO, PACIENTE_REACTIVADO, BAJA_REGISTRADA, PACIENTE_ACTUALIZADO],
+          }
         paciente: { $ref: '#/components/schemas/Patient' }
+    PatientProfileResponse:
+      type: object
+      required: [paciente]
+      properties:
+        paciente: { $ref: '#/components/schemas/Patient' }
+    PatientUpdateRequest:
+      type: object
+      required: [version]
+      description: >
+        Todos los campos de PatientRequest excepto `consentimiento` son opcionales; solo los
+        campos enviados se modifican (ADR-10). El cuerpo es estricto.
+      properties:
+        nombre_completo: { type: string, minLength: 1, maxLength: 50 }
+        curp:
+          type: string
+          pattern: '^[A-Z][AEIOUX][A-Z]{2}[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])[HMX][A-Z]{2}[B-DF-HJ-NP-TV-Z]{3}[A-Z0-9][0-9]$'
+        sexo: { type: string, enum: [F, M, O] }
+        fecha_nacimiento: { type: string, format: date }
+        telefono: { type: string, pattern: '^[0-9]{10}$' }
+        correo: { type: [string, 'null'], format: email, maxLength: 100 }
+        version: { type: integer, minimum: 1 }
     PatientListItem:
       type: object
       required: [id, nombre_completo, telefono, edad, activo]
@@ -569,7 +1109,11 @@ components:
         - type: object
           properties:
             codigo:
-              { type: string, enum: [PACIENTE_INACTIVO, PACIENTE_ACTIVO, SOLICITUD_EN_PROCESO] }
+              {
+                type: string,
+                enum:
+                  [PACIENTE_INACTIVO, PACIENTE_ACTIVO, CONFLICTO_VERSION, SOLICITUD_EN_PROCESO],
+              }
             fecha_baja:
               type: string
               format: date
@@ -654,7 +1198,11 @@ components:
       type: object
       required: [codigo, terapeuta]
       properties:
-        codigo: { type: string, const: TERAPEUTA_REGISTRADO }
+        codigo:
+          {
+            type: string,
+            enum: [TERAPEUTA_REGISTRADO, TERAPEUTA_ACTUALIZADO, BAJA_REGISTRADA, TERAPEUTA_REACTIVADO],
+          }
         terapeuta: { $ref: '#/components/schemas/Therapist' }
     TherapistPhotoResponse:
       type: object
@@ -686,6 +1234,354 @@ components:
               type: string
               enum:
                 [TELEFONO_EN_USO, CORREO_EN_USO, CEDULA_EN_USO, DATOS_EN_USO, SOLICITUD_EN_PROCESO]
+    TherapistStateError:
+      allOf:
+        - $ref: '#/components/schemas/ApiError'
+        - type: object
+          properties:
+            codigo:
+              { type: string, enum: [TERAPEUTA_INACTIVO, TERAPEUTA_ACTIVO, CONFLICTO_VERSION] }
+    TherapistListItem:
+      type: object
+      required:
+        [id, nombre_completo, cedula_profesional, telefono, correo_electronico, activo]
+      properties:
+        id: { type: string, format: uuid }
+        nombre_completo: { type: string }
+        cedula_profesional: { type: string }
+        telefono: { type: string }
+        correo_electronico: { type: string }
+        foto_actualizada_en: { type: [string, 'null'], format: date-time }
+        activo: { type: boolean }
+    TherapistListResponse:
+      type: object
+      required: [datos, pagina, tamano, total]
+      properties:
+        datos: { type: array, items: { $ref: '#/components/schemas/TherapistListItem' } }
+        pagina: { type: integer }
+        tamano: { type: integer }
+        total: { type: integer }
+    TherapistProfileResponse:
+      type: object
+      required: [terapeuta]
+      properties:
+        terapeuta: { $ref: '#/components/schemas/Therapist' }
+    TherapistUpdateRequest:
+      type: object
+      required: [version]
+      description: >
+        Todos los campos de TherapistRequest son opcionales; solo los campos enviados se
+        modifican (ADR-10). El cuerpo es estricto.
+      properties:
+        nombre_completo: { type: string, minLength: 1, maxLength: 50 }
+        telefono: { type: string, pattern: '^\d{10}$' }
+        correo_electronico: { type: string, format: email, maxLength: 100 }
+        fecha_nacimiento: { type: string, format: date }
+        cedula_profesional: { type: string, pattern: '^\d{7,8}$' }
+        version: { type: integer, minimum: 1 }
+    TherapistEligibilityResponse:
+      type: object
+      required: [elegible, terapeuta]
+      properties:
+        elegible: { type: boolean, const: true }
+        terapeuta:
+          type: object
+          required: [id, nombre_completo]
+          properties:
+            id: { type: string, format: uuid }
+            nombre_completo: { type: string }
+    SalaRequest:
+      type: object
+      required: [nombre]
+      properties:
+        nombre: { type: string, minLength: 1, maxLength: 10 }
+    Sala:
+      type: object
+      required: [id, nombre, activo, fecha_baja, fecha_registro, version]
+      properties:
+        id: { type: string, format: uuid }
+        nombre: { type: string }
+        activo: { type: boolean }
+        fecha_baja: { type: [string, 'null'], format: date }
+        fecha_registro: { type: string, format: date }
+        version: { type: integer, minimum: 1 }
+    SalaResponse:
+      type: object
+      required: [codigo, sala]
+      properties:
+        codigo:
+          { type: string, enum: [SALA_REGISTRADA, SALA_ACTUALIZADA, SALA_DADA_DE_BAJA, SALA_REACTIVADA] }
+        sala: { $ref: '#/components/schemas/Sala' }
+    SalaListResponse:
+      type: object
+      required: [salas]
+      properties:
+        salas: { type: array, items: { $ref: '#/components/schemas/Sala' } }
+    SalaUpdateRequest:
+      type: object
+      required: [nombre, version]
+      properties:
+        nombre: { type: string, minLength: 1, maxLength: 10 }
+        version: { type: integer, minimum: 1 }
+    SalaAvailabilityRequest:
+      type: object
+      required: [campo, valor]
+      properties:
+        campo: { type: string, enum: [nombre] }
+        valor: { type: string }
+        excluir_id: { type: string, format: uuid }
+    SalaAvailabilityResponse:
+      type: object
+      required: [campo, disponible]
+      properties:
+        campo: { type: string, enum: [nombre] }
+        disponible: { type: boolean }
+        mensaje: { type: string }
+    SalaConflictError:
+      allOf:
+        - $ref: '#/components/schemas/ApiError'
+        - type: object
+          properties:
+            codigo:
+              {
+                type: string,
+                description: 'SALA_INACTIVA y CONFLICTO_VERSION solo aplican a PATCH /salas/{id} (ADR-23).',
+                enum: [NOMBRE_SALA_EN_USO, SALA_INACTIVA, CONFLICTO_VERSION, SOLICITUD_EN_PROCESO],
+              }
+    SalaStateError:
+      allOf:
+        - $ref: '#/components/schemas/ApiError'
+        - type: object
+          properties:
+            codigo:
+              {
+                type: string,
+                enum:
+                  [
+                    SALA_INACTIVA,
+                    SALA_ACTIVA,
+                    SALA_CON_CITAS_PENDIENTES,
+                    CONFLICTO_VERSION,
+                    SOLICITUD_EN_PROCESO,
+                  ],
+              }
+            citas_pendientes:
+              type: integer
+              description: Solo en SALA_CON_CITAS_PENDIENTES.
+    SalaDisponibilidadBloque:
+      type: object
+      required: [inicio, estado]
+      properties:
+        inicio: { type: string, format: date-time }
+        estado: { type: string, enum: [libre, reservada, no_disponible] }
+        folio: { type: string, description: Solo cuando estado es reservada. }
+    SalaDisponibilidadResponse:
+      type: object
+      required: [fecha, bloques, salas]
+      properties:
+        fecha: { type: string, format: date }
+        bloques:
+          type: array
+          items:
+            type: object
+            required: [inicio, fin]
+            properties:
+              inicio: { type: string, format: date-time }
+              fin: { type: string, format: date-time }
+        salas:
+          type: array
+          items:
+            type: object
+            required:
+              [id, nombre, activo, version, bloques, citas, total_citas, bloques_ocupados]
+            properties:
+              id: { type: string, format: uuid }
+              nombre: { type: string }
+              activo: { type: boolean }
+              version: { type: integer }
+              bloques:
+                type: array
+                items: { $ref: '#/components/schemas/SalaDisponibilidadBloque' }
+              citas: { type: array, items: { $ref: '#/components/schemas/CitaListItem' } }
+              total_citas: { type: integer }
+              bloques_ocupados: { type: integer }
+    CitaRequest:
+      type: object
+      required: [id_paciente, id_terapeuta, id_sala, inicio, duracion_bloques]
+      description: El cuerpo es estricto; no acepta `estado` ni `folio` (ADR-17).
+      properties:
+        id_paciente: { type: string, format: uuid }
+        id_terapeuta: { type: string, format: uuid }
+        id_sala: { type: string, format: uuid }
+        inicio:
+          type: string
+          format: date-time
+          description: ISO 8601 con zona, por ejemplo 2026-10-26T15:00:00-06:00.
+        duracion_bloques:
+          type: integer
+          description: Bloques de 30 minutos (de 1 a 4).
+          minimum: 1
+          maximum: 4
+    Cita:
+      type: object
+      required:
+        [
+          id,
+          folio,
+          estado,
+          inicio,
+          fin,
+          duracion_bloques,
+          paciente,
+          terapeuta,
+          sala,
+          cancelada_en,
+          fecha_registro,
+          version,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        folio: { type: string, description: 'ADR-17: C + año de dos dígitos + 6 dígitos.' }
+        estado: { type: string, enum: [Pendiente, Cancelada, Vencida] }
+        inicio: { type: string, format: date-time }
+        fin: { type: string, format: date-time }
+        duracion_bloques: { type: integer }
+        paciente:
+          type: object
+          required: [id, nombre_completo]
+          properties:
+            id: { type: string, format: uuid }
+            nombre_completo: { type: string }
+        terapeuta:
+          type: object
+          required: [id, nombre_completo]
+          properties:
+            id: { type: string, format: uuid }
+            nombre_completo: { type: string }
+        sala:
+          type: object
+          required: [id, nombre]
+          properties:
+            id: { type: string, format: uuid }
+            nombre: { type: string }
+        cancelada_en: { type: [string, 'null'], format: date-time }
+        fecha_registro: { type: string, format: date }
+        version: { type: integer, minimum: 1 }
+    CitaResponse:
+      type: object
+      required: [codigo, cita]
+      properties:
+        codigo:
+          { type: string, enum: [CITA_REGISTRADA, CITA_MODIFICADA, CITA_CANCELADA] }
+        cita:
+          allOf:
+            - $ref: '#/components/schemas/Cita'
+            - type: object
+              properties:
+                confirmacion:
+                  type: object
+                  description: Solo en el alta (POST /citas); resultado del envío del correo de confirmación (ADR-22).
+                  required: [enviado]
+                  properties:
+                    enviado: { type: boolean }
+      description: >
+        GET /citas/{id} responde {"cita": Cita} sin envoltura de `codigo` (ver la ruta
+        GET /citas/{id}); este esquema cubre la respuesta de alta, modificación y cancelación.
+    CitaListItem:
+      type: object
+      required: [id, folio, estado, inicio, fin, paciente, terapeuta, sala]
+      properties:
+        id: { type: string, format: uuid }
+        folio: { type: string }
+        estado: { type: string, enum: [Pendiente, Cancelada, Vencida] }
+        inicio: { type: string, format: date-time }
+        fin: { type: string, format: date-time }
+        paciente:
+          type: object
+          required: [id, nombre_completo]
+          properties:
+            id: { type: string, format: uuid }
+            nombre_completo: { type: string }
+        terapeuta:
+          type: object
+          required: [id, nombre_completo]
+          properties:
+            id: { type: string, format: uuid }
+            nombre_completo: { type: string }
+        sala:
+          type: object
+          required: [id, nombre]
+          properties:
+            id: { type: string, format: uuid }
+            nombre: { type: string }
+    CitaListResponse:
+      type: object
+      required: [datos, pagina, tamano, total]
+      properties:
+        datos: { type: array, items: { $ref: '#/components/schemas/CitaListItem' } }
+        pagina: { type: integer }
+        tamano: { type: integer }
+        total: { type: integer }
+    CitaUpdateRequest:
+      type: object
+      required: [version]
+      description: >
+        Todos los campos de CitaRequest son opcionales; el estatus no se modifica aquí (para
+        cancelar, usa /citas/{id}/cancelar). El cuerpo es estricto.
+      properties:
+        id_paciente: { type: string, format: uuid }
+        id_terapeuta: { type: string, format: uuid }
+        id_sala: { type: string, format: uuid }
+        inicio: { type: string, format: date-time }
+        duracion_bloques: { type: integer, minimum: 1, maximum: 4 }
+        version: { type: integer, minimum: 1 }
+    CitaCancelRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+    CitaDashboardResponse:
+      type: object
+      required:
+        [
+          citas_hoy,
+          citas_pendientes_hoy,
+          citas_pendientes_total,
+          salas_totales,
+          salas_libres_hoy,
+          pacientes_activos,
+          terapeutas_activos,
+        ]
+      properties:
+        citas_hoy: { type: array, items: { $ref: '#/components/schemas/CitaListItem' } }
+        citas_pendientes_hoy: { type: integer }
+        citas_pendientes_total: { type: integer }
+        salas_totales: { type: integer }
+        salas_libres_hoy: { type: integer }
+        pacientes_activos: { type: integer }
+        terapeutas_activos: { type: integer }
+    CitaConflictError:
+      allOf:
+        - $ref: '#/components/schemas/ApiError'
+        - type: object
+          properties:
+            codigo:
+              {
+                type: string,
+                description: 'Códigos con estado 409 (PG-DSN-003 5.7.1); PACIENTE_NO_ENCONTRADO, TERAPEUTA_NO_ENCONTRADO y SALA_NO_ENCONTRADA responden 404 en su lugar (ver NotFoundError).',
+                enum:
+                  [
+                    PACIENTE_INACTIVO_NO_ASIGNABLE,
+                    TERAPEUTA_INACTIVO_NO_ASIGNABLE,
+                    SALA_INACTIVA,
+                    SALA_OCUPADA,
+                    TERAPEUTA_OCUPADO,
+                    PACIENTE_OCUPADO,
+                    CITA_NO_MODIFICABLE,
+                    CITA_YA_CANCELADA,
+                    CONFLICTO_VERSION,
+                  ],
+              }
   responses:
     RegistrationCreated:
       description: Cuenta creada y código enviado.
@@ -767,6 +1663,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/PatientResponse' }
+    PatientUpdated:
+      description: Perfil del paciente actualizado.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PatientResponse' }
     PatientStateConflict:
       description: El paciente ya estaba dado de baja (o ya está activo, al reactivar) o la solicitud sigue en proceso.
       content:
@@ -797,6 +1698,26 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/TherapistConflictError' }
+    TherapistStateConflict:
+      description: El terapeuta está dado de baja (o ya está activo, al reactivar) o fue modificado por otra persona.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TherapistStateError' }
+    SalaConflict:
+      description: Nombre de sala en uso o solicitud en proceso.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SalaConflictError' }
+    SalaStateConflict:
+      description: La sala está dada de baja (o ya está activa, al reactivar), tiene citas pendientes o fue modificada por otra persona.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SalaStateError' }
+    CitaConflict:
+      description: Recurso no encontrado o inactivo, horario ocupado, cita no modificable/cancelada, o conflicto de versión.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CitaConflictError' }
     PhotoTooLarge:
       description: La fotografía excede los 5 MB.
       content:
